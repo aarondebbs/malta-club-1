@@ -1,0 +1,51 @@
+// Road paint. Every line belongs to one road and stops where another road's surface begins, so nothing is painted across a lane.
+import { M, tileOf, height, nearRoad, h01, along } from './data.js';
+const TS = 250, SOLID = 1e9;
+const sub = (e, s) => { const R = M.r; let q = R.off[e]; for (; q < R.off[e + 1] - 2; q++) { const l = Math.hypot(R.pts[q * 2 + 2] - R.pts[q * 2], R.pts[q * 2 + 3] - R.pts[q * 2 + 1]); if (s <= l) break; s -= l; } return q; };
+const lift = (e, s) => { const R = M.r; if (!R.up[e]) return 0; let u = s; for (let q = R.off[e]; q < R.off[e + 1] - 1; q++) { const l = Math.hypot(R.pts[q * 2 + 2] - R.pts[q * 2], R.pts[q * 2 + 3] - R.pts[q * 2 + 1]); if (u <= l || q === R.off[e + 1] - 2) return R.el[q] + (R.el[q + 1] - R.el[q]) * Math.min(1, u / (l || 1)); u -= l; } return 0; };
+/** Unit direction of an edge leaving node n. */
+export const leave = (e, n) => { const R = M.r, L = R.len[e], p = along(e, R.a[e] === n ? Math.min(6, L / 2) : Math.max(L - 6, L / 2)), x = p[0] - R.x[n], z = p[1] - R.z[n], l = Math.hypot(x, z) || 1; return [x / l, z / l]; };
+const arms = (n, lo = 3) => { const R = M.r, o = []; for (let q = R.nOff[n]; q < R.nOff[n + 1]; q++) { const e = R.nE[q]; if (R.cls[e] >= lo && !(R.fl[e] & 12) && R.a[e] !== R.b[e]) o.push(e); } return o; };
+const memo = new Map();
+/** Which two arms carry the main road through a junction, or null where nobody has priority. */
+function through(n) { let v = memo.get(n); if (v !== undefined) return v; const R = M.r, A = arms(n, 2), D = A.map(e => leave(e, n)); let b = null, bs = -1e9, second = -1e9, c2 = 0; for (let i = 0; i < A.length; i++) for (let j = i + 1; j < A.length; j++) { const dot = D[i][0] * D[j][0] + D[i][1] * D[j][1]; if (dot > -.72) continue; if (R.ow[A[i]] && R.ow[A[j]] && (R.b[A[i]] === n) === (R.b[A[j]] === n)) continue; const cl_ = Math.min(R.cls[A[i]], R.cls[A[j]]), s = cl_ * 10 + (R.nm[A[i]] === R.nm[A[j]] ? 3 : 0) - dot * 2 + Math.min(R.hw[A[i]], R.hw[A[j]]) * .2; if (s > bs) { second = bs; c2 = b ? b[2] : 0; bs = s; b = [A[i], A[j], cl_]; } else if (s > second) { second = s; c2 = cl_; } }
+  if (b && A.length === 4 && c2 === b[2] && b[2] < 6 && Math.abs(bs - second) < 1) b = null; // crossroads of two equal streets
+  memo.set(n, v = b); return v; }
+export const cont = (e, n) => { const A = arms(n, 2); if (A.length === 2) return A[0] === e ? A[1] : A[1] === e ? A[0] : -1; const t = through(n); return t ? t[0] === e ? t[1] : t[1] === e ? t[0] : -1 : -1; };
+let pts = null;
+/** Mapped crossings and stop or give-way signs, tied to the roads they lie on. */
+function mapped(e) { const R = M.r; if (!pts) { pts = new Map(); for (let i = 0; i < M.pc.length; i++) { const k = M.pc[i]; if (k < 20) continue; const x = M.pxz[i * 2], z = M.pxz[i * 2 + 1], r = nearRoad(x, z, 7, f => R.cls[f] >= 2 && !(R.fl[f] & 12)); if (!r) continue; const put = (f, s) => (pts.get(f) || pts.set(f, []).get(f)).push([k, s]); put(r.e, r.s); if (k < 22) for (const [n, s] of [[R.a[r.e], r.s], [R.b[r.e], R.len[r.e] - r.s]]) if (s < 2) { const c = cont(r.e, n); if (c >= 0 && arms(n).length < 3) put(c, R.a[c] === n ? -s : R.len[c] + s); } } } return pts.get(e) || []; }
+const sigAt = (n, sig) => { for (const [x, z] of sig) if (Math.hypot(x - M.r.x[n], z - M.r.z[n]) < 20) return true; return false; };
+let sig = null;
+/** Returns the paint for road e as [offset from, offset to, colour, start, end]; colour 0 white, 1 yellow. */
+export function marks(e, town) {
+  const R = M.r, c = R.cls[e], hw = R.hw[e], L = R.len[e], out = []; if (c < 2 || hw < 1.6) return out; if (!sig) { sig = []; for (let i = 0; i < M.pc.length; i++) if (M.pc[i] === 9) sig.push([M.pxz[i * 2], M.pxz[i * 2 + 1]]); }
+  const na = R.a[e], nb = R.b[e], ca = cont(e, na), cb = cont(e, nb), mp = mapped(e);
+  // neighbours whose surface touches this one
+  const box = [1e9, 1e9, -1e9, -1e9]; for (let q = R.off[e]; q < R.off[e + 1]; q++) { const x = R.pts[q * 2], z = R.pts[q * 2 + 1]; box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], z); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], z); }
+  const near = [], seen = new Set([e]); for (let j = Math.floor((box[1] - 12 - M.z0) / TS); j <= Math.floor((box[3] + 12 - M.z0) / TS); j++) for (let i = Math.floor((box[0] - 12 - M.x0) / TS); i <= Math.floor((box[2] + 12 - M.x0) / TS); i++) { if (i < 0 || j < 0 || i >= M.tx || j >= M.tz) continue; for (const f of R.tiles[j * M.tx + i]) { if (seen.has(f)) continue; seen.add(f); if (R.cls[f] < 2 || R.fl[f] & 12) continue; const w = R.hw[f]; for (let q = R.off[f], s = 0; q < R.off[f + 1] - 1; q++) { const ax = R.pts[q * 2], az = R.pts[q * 2 + 1], bx = R.pts[q * 2 + 2], bz = R.pts[q * 2 + 3], l = Math.hypot(bx - ax, bz - az); if (l > .01 && Math.max(ax, bx) > box[0] - hw - w && Math.min(ax, bx) < box[2] + hw + w && Math.max(az, bz) > box[1] - hw - w && Math.min(az, bz) < box[3] + hw + w) near.push([f, ax, az, (bx - ax) / l, (bz - az) / l, l, w, q === R.off[f], q === R.off[f + 1] - 2, R.up[f] ? R.el[q] : 0, R.up[f] ? R.el[q + 1] : 0, R.a[f], R.b[f]]); s += l; } } }
+  const rank = f => R.cls[f] * 100 + (R.fl[f] & 2 ? 0 : 1) * 40 + (R.ow[f] ? 0 : 5) + R.hw[f] * 3 - f * 1e-6, mine = rank(e);
+  const joins = (f, n) => R.a[f] === n || R.b[f] === n, thruA = ca >= 0, thruB = cb >= 0;
+  /** Is this point on another road's surface? centre: only roads that outrank this one interrupt its lane lines. */
+  const taken = (x, z, y, centre, m = .3) => { for (const g of near) { const f = g[0], u = (x - g[1]) * g[3] + (z - g[2]) * g[4]; if (u < -g[6] || u > g[5] + g[6]) continue; const t = u < 0 ? 0 : u > g[5] ? g[5] : u, dx = g[1] + g[3] * t - x, dz = g[2] + g[4] * t - z; if (Math.abs(g[9] + (g[10] - g[9]) * t / g[5] - y) > 2) continue; const d = Math.hypot(dx, dz), k = f === ca || f === cb, atA = joins(f, na), atB = joins(f, nb), endCap = u < 0 && g[7] || u > g[5] && g[8]; if (k && endCap) continue; if (d >= g[6] - m) continue; if (centre) { if (k) continue; if (atA || atB) { if (atA && thruA && !(atB && !thruB) || atB && thruB && !(atA && !thruA)) continue; } else if (endCap || rank(f) < mine) continue; } else if (endCap && !(atA || atB)) continue; return true; } return false; };
+  const cross = mp.filter(q => q[0] < 22).map(q => q[1]);
+  /** Runs along the road at offset w that are free to paint. */
+  const runs = (w, centre, s0 = 0, s1 = L) => { const o = [], n = Math.max(1, Math.ceil((s1 - s0) / .8)); let st = -1; for (let i = 0; i <= n; i++) { const s = s0 + (s1 - s0) * i / n, p = along(e, Math.min(L, Math.max(0, s))), y = lift(e, s), ok = i <= n && !taken(p[0] - p[3] * w, p[1] + p[2] * w, y, centre) && !cross.some(q => Math.abs(q - s) < (centre ? 3.2 : 2)); if (ok && st < 0) st = s; if ((!ok || i === n) && st >= 0) { const en = ok ? s : s - (s1 - s0) / n; if (en - st > .7) o.push([st, en]); st = -1; } } return o; };
+  const line = (w, h, col, centre) => { for (const [a, b] of runs(w, centre)) out.push([w - h, w + h, col, a, b]); };
+  const dash = (w, on, per) => { const n = Math.round(L / per); if (!n) return; const P = L / n, free = runs(w, true); for (let i = 0; i < n; i++) { const a = i * P + (P - on) / 2, b = a + on; if (free.some(q => a >= q[0] - .1 && b <= q[1] + .1)) out.push([w - .06, w + .06, 0, a, b]); } };
+  const name = h01(R.nm[e] || e, 5);
+  if (c >= 3 && hw > 2.2) {
+    if (R.ow[e]) { const n = Math.max(1, Math.round(hw * 2 / 3.5)); for (let i = 1; i < n; i++) dash(-hw + hw * 2 * i / n, 2.6, c >= 6 ? 9 : 7); }
+    else if (hw >= 5.8) { line(-.13, .05, 0, true); line(.13, .05, 0, true); dash(hw / 2, 2.6, 8); dash(-hw / 2, 2.6, 8); }
+    else if (c >= 4 || name < .55) dash(0, c >= 5 ? 3 : 2.4, c >= 5 ? 7 : 7.5);
+    if (c >= 5) { line(hw - .24, .05, 0, false); line(-hw + .24, .05, 0, false); } else if (town && name > .62) { line(hw - .22, .045, 1, false); if (name > .86) line(hw - .42, .045, 1, false); }
+  }
+  // zebra bars and signal crossings where the map has them
+  for (const [k, s] of mp) { if (k > 21 || s < -1.6 || s > L + 1.6) continue; if (k === 20) { const n = Math.max(3, Math.round((hw * 2 - .3) / 1.1)), g = hw * 2 / n; for (let i = 0; i < n; i++) out.push([-hw + g * (i + .25), -hw + g * (i + .75), 0, s - 1.4, s + 1.4]); } else for (const d of [-1.4, 1.4]) for (let w = -hw + .25; w < hw - .2; w += .55) out.push([w, w + .22, 0, s + d - .11, s + d + .11]); }
+  // stop and give-way lines: on the approach side only, short of the road that has priority
+  const bar = (n, solid, at) => { const end = n === nb; if (R.ow[e] && !end) return; let s = at; if (s === undefined) { const others = near.filter(g => (joins(g[0], n)) && g[0] !== (end ? cb : ca)); if (!others.length) return; for (s = 0; s < Math.min(L * .7, 24); s += .3) { const q = along(e, end ? L - s : s), w = (R.ow[e] ? 0 : (end ? -1 : 1) * hw / 2), hit = ww => { const x = q[0] - q[3] * ww, z = q[1] + q[2] * ww; return others.some(g => { const u = Math.max(0, Math.min(g[5], (x - g[1]) * g[3] + (z - g[2]) * g[4])); return Math.hypot(g[1] + g[3] * u - x, g[2] + g[4] * u - z) < g[6] + .25; }); }; if (!hit(w) && !hit(w * 1.7) && !hit(w * .3)) break; } if (s >= Math.min(L * .7, 24)) return; s = end ? L - s - .3 : s + .3; }
+    for (const q of cross) if (Math.abs(q - s) < 3) s = q + (end ? -2.6 : 2.6); if (s < .3 || s > L - .3) return; const lo = R.ow[e] ? -hw + .3 : end ? -hw + .3 : .15, hi = R.ow[e] ? hw - .3 : end ? -.15 : hw - .3; if (solid) out.push([lo, hi, 0, s - .15, s + .15]); else for (const d of [-.22, .22]) for (let w = lo; w < hi - .2; w += .95) out.push([w, Math.min(hi, w + .6), 0, s + d - .09, s + d + .09]); };
+  if (c >= 3 && hw > 1.9 && L > 7) { const done = new Set(); for (const [k, s] of mp) { if (k < 22) continue; const solid = k < 25, dir = (k - (solid ? 22 : 25)), end = R.ow[e] ? nb : dir === 0 ? nb : dir === 1 ? na : s > L / 2 ? nb : na; if (done.has(end)) continue; done.add(end); const far = end === nb ? L - s : s; bar(end, solid, arms(end, 2).length > 2 && far < 22 ? undefined : s); }
+    for (const n of [na, nb]) { if (done.has(n)) continue; const A = arms(n); if (A.length < 3) continue; if (sigAt(n, sig)) { bar(n, true); continue; } const t = through(n); if (!t || t[0] === e || t[1] === e || t[2] < 4 || t[2] < c) continue; const d = leave(e, n), m = leave(t[0], n); if (Math.abs(d[0] * m[0] + d[1] * m[1]) < .88) bar(n, false); } }
+  return out;
+}
