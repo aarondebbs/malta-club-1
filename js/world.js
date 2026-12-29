@@ -167,6 +167,7 @@ function bakeGround() {
 const VC = [[.95, .92, .80], [.72, .78, .66], [1.15, 1.05, .78], [.85, .90, .82], [1.25, 1.08, .72]]; // dusty shrub tones
 const FUEL = [-2, 2].flatMap(z => [-1.4, 1.4].map(x => [x, z, .42])); // pumps under a forecourt canopy
 export class World {
+  get G() { return G; }
   constructor(scene, aniso) { this.scene = scene; this.tiles = new Map(); this.queue = []; this.root = new T.Group(); scene.add(this.root); this.radius = 620; this.density = 1; this.breaks = []; this.maskD = new Uint8Array(M.tx * M.tz); const t = new T.DataTexture(this.maskD, M.tx, M.tz, T.RedFormat); t.unpackAlignment = 1; t.minFilter = t.magFilter = T.NearestFilter; t.needsUpdate = true; U.mask.value = t; materials(aniso); models(); }
   *far() {
     bakeGround(); yield; const S = 2000, nx = Math.ceil(M.nx * CS / S), nz = Math.ceil(M.nz * CS / S), B = M.b, bk = Array.from({ length: nx * nz }, () => []);
